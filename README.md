@@ -25,6 +25,23 @@ python ffxiv-hud-uiscale\ffxiv_hud_uiscale.py --self-test
 
 建議流程：關閉遊戲 → 擷取 200% 範本 → 選目標％轉換 → 開遊戲核對。
 
+## Git 備份（修改前必做）
+
+本專案已用 git 追蹤工具原始碼；**每次改程式或重編 EXE 前先建還原點**：
+
+```powershell
+.\scripts\git_snapshot.ps1 -Message "snapshot: 要改什麼"
+```
+
+還原範例：
+
+```powershell
+git restore .
+git checkout HEAD -- ffxiv-hud-uiscale\ffxiv_hud_uiscale.py
+```
+
+角色存檔 `ADDON.DAT` 仍在 Documents，請繼續用工具內的 `backup_HUD_*` 備份。
+
 ## 原始碼 / 重建
 
 ```
