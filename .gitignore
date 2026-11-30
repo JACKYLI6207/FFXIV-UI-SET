@@ -1,0 +1,11 @@
+# Python / PyInstaller
+__pycache__/
+*.py[cod]
+ffxiv-hud-uiscale/build/
+ffxiv-hud-uiscale/dist/
+
+# 執行期／本機 log（不入庫）
+addon_watch_log.txt
+
+# 編輯器
+.cursor/projects/

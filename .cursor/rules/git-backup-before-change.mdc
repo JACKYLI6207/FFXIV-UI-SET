@@ -1,0 +1,19 @@
+---
+description: 修改本專案前必須先 git 備份，方便使用者一鍵還原
+alwaysApply: true
+---
+
+# Git 備份（修改前必做）
+
+在 **FFXIV-UI-SET** 內改程式、改腳本、重編 EXE 之前：
+
+1. 於專案根目錄執行：
+   ```powershell
+   .\scripts\git_snapshot.ps1 -Message "snapshot: <簡述這次要改什麼>"
+   ```
+2. 確認 `git log -1` 有新建提交後，再開始改檔。
+3. 若使用者要求還原「上一動」：優先 `git restore .` 或 `git checkout <commit> -- <路徑>`，勿只用手動複製備份檔代替（除非 git 無法涵蓋之檔案，例如 Documents 內 ADDON.DAT）。
+
+**ADDON.DAT** 不在 repo 內；改角色存檔前仍用工具內建的 `backup_HUD_*` 備份。
+
+使用者未明說不要提交時，「每次修改前備份」視為允許建立 **snapshot commit**（非 push）。
