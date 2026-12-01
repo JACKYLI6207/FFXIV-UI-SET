@@ -50,11 +50,10 @@ EXPECTED_SIZE = 98336
 DEFAULT_BASELINE = 200
 # 舊 200% 範本把 1080P 槽按 1920/3840=1/2 縮過猛；修正為與 2K 槽同級 scale（×4/3）
 SLOT3_TEMPLATE_SCALE_FIX = (2.0 / 3.0) / 0.5  # == 4/3
-# 1080 穩定式（依 150% 實證推廣到 100/300）：
+# 1080 穩定式（详见 .cursor/skills/ffxiv-hud-uiscale/SKILL.md）：
 # - 寬高永遠保留範本设定3（312…），绝不抄设定2
-# - scale = 線性(範本×factor) × SLOT3_STABLE_VS_LINEAR
-# 150% 實證：设定2≈0.889、设定3≈0.65 → vs_linear = 0.65/0.889 = 0.73125
-# 同比例推廣：100% 设定3≈0.975、300% 设定3≈0.325（皆小於同％设定2）
+# - 100/150：scale = 線性 × SLOT3_STABLE_VS_LINEAR（0.73125；150% Hotbar=0.65）
+# - 300%：设定2/3 factor 对齐 200% 绝对；设定3 extra=1 → Hotbar≈0.667
 SLOT3_STABLE_REF_TEMPLATE_SC = 2.0 / 3.0
 SLOT3_STABLE_REF_FACTOR_150 = 200.0 / 150.0
 SLOT3_STABLE_HOTBAR_TARGET_150 = 0.65
