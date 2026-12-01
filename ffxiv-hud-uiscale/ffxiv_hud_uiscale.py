@@ -1485,7 +1485,6 @@ class App(tk.Tk):
         self.resizable(True, True)
 
         self.addon_var = tk.StringVar()
-        self.template_pct_var = tk.IntVar(value=200)
         self.target_var = tk.IntVar(value=150)
         self.sync_cfg_var = tk.BooleanVar(value=True)
         # 預設不鎖：唯讀會導致遊戲「無法創建角色設定存檔」進不去
@@ -1508,7 +1507,7 @@ class App(tk.Tk):
         ttk.Label(
             frm,
             text=(
-                "建議擷取正確 200% 為範本再轉 100／150／300%。轉換前請關閉遊戲。\n"
+                "請在遊戲設為 200% 後擷取範本，再轉 100／150／300%。轉換前請關閉遊戲。\n"
                 "注意：進遊戲後切「介面设定1↔2」時，遊戲會把部分 4K HUD 蓋成 2K；"
                 "測切换請同時開「啟動保護_防遊戲蓋檔.bat」。"
             ),
@@ -1535,16 +1534,9 @@ class App(tk.Tk):
         self.cfg_label = ttk.Label(cap_fr, text="FFXIV.cfg UiHighScale: ?")
         self.cfg_label.pack(anchor=tk.W, padx=8, pady=2)
 
-        row_cap = ttk.Frame(cap_fr)
-        row_cap.pack(fill=tk.X, padx=8, pady=6)
-        ttk.Label(row_cap, text="擷取時宣告此檔是:").pack(side=tk.LEFT)
-        for pct in UI_SCALES:
-            ttk.Radiobutton(
-                row_cap, text=f"{pct}%", value=pct, variable=self.template_pct_var
-            ).pack(side=tk.LEFT, padx=2)
-
         row_btn = ttk.Frame(cap_fr)
-        row_btn.pack(fill=tk.X, padx=8, pady=(0, 8))
+        row_btn.pack(fill=tk.X, padx=8, pady=8)
+        ttk.Label(row_btn, text="擷取固定為 200% 範本").pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(
             row_btn, text="擷取目前為範本", command=self._capture
         ).pack(side=tk.LEFT, padx=4)
@@ -1642,7 +1634,6 @@ class App(tk.Tk):
             self.template_label.configure(
                 text=f"範本: {tp}%（{template_addon_path(path)}）"
             )
-            self.template_pct_var.set(tp)
         else:
             self.template_label.configure(text="範本: （尚未擷取）")
         cfg_txt = "FFXIV.cfg UiHighScale: ?"
@@ -1694,7 +1685,7 @@ class App(tk.Tk):
         tgt = self.target_var.get()
         if src is None:
             self.factor_label.configure(
-                text="尚未擷取範本 — 請先擷取（100/150/200/300 任一正確％皆可）"
+                text="尚未擷取範本 — 請在遊戲 200% 狀態下擷取"
             )
             return
         parts = [
@@ -1738,11 +1729,11 @@ class App(tk.Tk):
             return
         if not self._ensure_game_closed():
             return
-        pct = self.template_pct_var.get()
+        pct = 200
         if not messagebox.askyesno(
             "擷取範本",
-            f"把目前 ADDON.DAT 擷取為 {pct}% 範本？\n\n"
-            "請確認此刻畫面比例是正確的，且遊戲已關閉。\n"
+            "把目前 ADDON.DAT 擷取為 200% 範本？\n\n"
+            "請確認此刻遊戲 UiHighScale 是 200%，且遊戲已關閉。\n"
             "之後所有轉換都以這份範本為唯一來源。",
         ):
             return
@@ -1750,7 +1741,7 @@ class App(tk.Tk):
             report = capture_template(path, pct)
             self._refresh_labels()
             self._log(report)
-            messagebox.showinfo("完成", f"已擷取 {pct}% 範本")
+            messagebox.showinfo("完成", "已擷取 200% 範本")
         except Exception as e:
             self._log(f"錯誤：{e}")
             messagebox.showerror("失敗", str(e))
