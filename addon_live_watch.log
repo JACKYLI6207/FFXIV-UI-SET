@@ -164,3 +164,10 @@
 2026-12-01T15:30:07   ADDON md5=4f98b0ae1af7 s1=1.333333/[624, 72] s2=0.888889/[624, 72] s3=0.69/[312, 36] work=None/None -> md5=5201c55d96c6 s1=1.333333/[624, 72] s2=0.888889/[624, 72] s3=0.69/[624, 72] work=None/None
 2026-12-01T15:32:26 CHANGE game=False tags=['TOOL_WRITE', 'TOOL_SYNC_CFG'] cfg={'uihigh': 150, 'uihigh_raw': 1, 'w': 1920, 'h': 1080}
 2026-12-01T15:32:26   ADDON md5=5201c55d96c6 s1=1.333333/[624, 72] s2=0.888889/[624, 72] s3=0.69/[624, 72] work=None/None -> md5=30194297ccd5 s1=1.333333/[624, 72] s2=0.888889/[624, 72] s3=0.69/[312, 36] work=None/None
+2026-12-01T15:33:46 CHANGE game=False tags=['CFG_UIHIGH:150->200', 'TOOL_WRITE', 'TOOL_SYNC_CFG'] cfg={'uihigh': 200, 'uihigh_raw': 2, 'w': 1920, 'h': 1080}
+2026-12-01T15:33:46   ADDON md5=30194297ccd5 s1=1.333333/[624, 72] s2=0.888889/[624, 72] s3=0.69/[312, 36] work=None/None -> md5=47400ef0dacb s1=1.0/[624, 72] s2=0.666667/[624, 72] s3=0.666667/[312, 36] work=0.666667/[624, 72]
+2026-12-01T15:33:46 CHANGE game=False tags=['CFG_UIHIGH:200->150', 'TOOL_WRITE', 'TOOL_SYNC_CFG'] cfg={'uihigh': 150, 'uihigh_raw': 1, 'w': 1920, 'h': 1080}
+2026-12-01T15:33:46   ADDON md5=47400ef0dacb s1=1.0/[624, 72] s2=0.666667/[624, 72] s3=0.666667/[312, 36] work=0.666667/[624, 72] -> md5=38d100ade35f s1=1.333333/[624, 72] s2=0.888889/[624, 72] s3=0.65/[312, 36] work=0.888889/[624, 72]
+2026-12-01T15:33:59 START game=False cfg={'uihigh': 150, 'uihigh_raw': 1, 'w': 1920, 'h': 1080} state_baseline=150 work_slot=2 slot3_stable=False
+2026-12-01T15:33:59 SNAP md5=38d100ade35f s1=1.333333/[624, 72] s2=0.888889/[624, 72] s3=0.65/[312, 36] work=0.888889/[624, 72]
+2026-12-01T15:33:59 HINT 手動切介面設定／改解析度 → IGNORE；預設槽 scale 偏離 expected → 真覆寫告警
