@@ -926,43 +926,77 @@ def verify_slot3_stabilized(
     return errors
 
 
-def fix_slot3_1080_in_addon_bytes(data: bytearray) -> tuple[int, float | None]:
+def fix_slot3_1080_in_addon_bytes(data: bytearray) -> tuple[int, int, float | None]:
     """
-    只將介面設定3（1080P）槽內 scale ×4/3。
-    用於修正舊 200% 範本「1080 按 1/2 縮過猛」的問題。
+    修正舊 200% 範本设定3（1080P）：
+    1) scale ×4/3（0.5 → ≈0.667，與设定2 同級）
+    2) 若宽高被抄成与设定2 相同（如 Hotbar 624×72），改為一半（312×36）
+    不改设定1/2。
     """
     src = bytes(data)
-    n, _hb = scale_layout_range_inplace(
+    n_sc, _hb = scale_layout_range_inplace(
         data, src, LAYOUT_OFFSETS[3], SLOT3_TEMPLATE_SCALE_FIX
     )
+    off2 = LAYOUT_OFFSETS[2]
+    off3 = LAYOUT_OFFSETS[3]
+    n_wh = 0
     sample = None
-    off = LAYOUT_OFFSETS[3]
     for i in range(LAYOUT_COUNT):
-        o = off + i * ELEMENT_SIZE
-        if struct.unpack_from("<I", data, o)[0] == HOTBAR1:
-            sample = struct.unpack_from("<f", data, o + 12)[0]
-            break
-    return n, sample
+        o3 = off3 + i * ELEMENT_SIZE
+        o2 = off2 + i * ELEMENT_SIZE
+        uid = struct.unpack_from("<I", data, o3)[0]
+        if uid == 0:
+            continue
+        w3, h3 = struct.unpack_from("<HH", data, o3 + 20)
+        w2, h2 = struct.unpack_from("<HH", data, o2 + 20)
+        if (w3, h3) == (w2, h2) and w3 >= 2 and h3 >= 2:
+            struct.pack_into("<HH", data, o3 + 20, w3 // 2, h3 // 2)
+            n_wh += 1
+        if uid == HOTBAR1:
+            sample = struct.unpack_from("<f", data, o3 + 12)[0]
+    return n_sc, n_wh, sample
 
 
 def ensure_template_slot3_fixed(addon_path: Path) -> str | None:
     """
-    若範本設定3 Hotbar1 仍接近舊值 0.5，則就地修正為 ×4/3 並寫回範本。
-    回傳說明字串；無需修正時回傳 None。
+    若範本设定3 仍是舊式過小（Hotbar scale≤0.55，或宽高被抄成设定2），
+    則 scale×4/3 + 解開 2K 宽高，寫回範本。
     """
     tapp = template_addon_path(addon_path)
     if not tapp.is_file():
         return None
     raw = bytearray(tapp.read_bytes())
     hb = hotbar_scales(bytes(raw))
-    # 舊範本 slot3≈0.5；已修正≈0.667。用 0.55 當分界避免重複乘。
-    if hb[3] > 0.55:
+    wh3 = slot_hotbar_wh(bytes(raw), 3)
+    wh2 = slot_hotbar_wh(bytes(raw), 2)
+    need_scale = hb[3] <= 0.55
+    need_wh = bool(wh3 and wh2 and wh3 == wh2 and wh3[0] >= 500)
+    if not need_scale and not need_wh:
         return None
-    n, sample = fix_slot3_1080_in_addon_bytes(raw)
+    # 若只缺宽高、scale 已對：暫時把 scale 路徑跳過——fix 函式會再 ×4/3，
+    # 故僅 need_wh 時改走「只修宽高」避免重複放大。
+    if need_scale:
+        n_sc, n_wh, sample = fix_slot3_1080_in_addon_bytes(raw)
+    else:
+        n_sc = 0
+        n_wh = 0
+        sample = hb[3]
+        off2 = LAYOUT_OFFSETS[2]
+        off3 = LAYOUT_OFFSETS[3]
+        for i in range(LAYOUT_COUNT):
+            o3 = off3 + i * ELEMENT_SIZE
+            o2 = off2 + i * ELEMENT_SIZE
+            if struct.unpack_from("<I", raw, o3)[0] == 0:
+                continue
+            w3, h3 = struct.unpack_from("<HH", raw, o3 + 20)
+            w2, h2 = struct.unpack_from("<HH", raw, o2 + 20)
+            if (w3, h3) == (w2, h2) and w3 >= 2 and h3 >= 2:
+                struct.pack_into("<HH", raw, o3 + 20, w3 // 2, h3 // 2)
+                n_wh += 1
     atomic_write_bytes(tapp, bytes(raw))
     return (
-        f"已修正 200% 範本的介面設定3（1080P）：全檔 {n} 處 scale ×"
-        f"{SLOT3_TEMPLATE_SCALE_FIX:.4f}"
+        f"已修正 200% 範本的介面設定3（1080P）：scale改 {n_sc} 處"
+        f"（×{SLOT3_TEMPLATE_SCALE_FIX:.4f}），宽高解開 {n_wh} 處"
         + (f"（Hotbar1 → {sample:.4f}）" if sample is not None else "")
     )
 
