@@ -26,7 +26,18 @@ if (-not $status) {
     exit 0
 }
 
-git commit -m $Message
+# 未設定 user.name/email 時用一次性 -c，不改動 git config（否則 snapshot 會假成功）
+$name = git config user.name 2>$null
+$email = git config user.email 2>$null
+if ([string]::IsNullOrWhiteSpace($name) -or [string]::IsNullOrWhiteSpace($email)) {
+    git -c user.name="FFXIV-UI-SET snapshot" -c user.email="snapshot@local" commit -m $Message
+} else {
+    git commit -m $Message
+}
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "ERROR: snapshot commit 失敗，沒有可用還原點。"
+    exit 1
+}
 Write-Host "已建立還原點："
 git log -1 --oneline
 Write-Host ""

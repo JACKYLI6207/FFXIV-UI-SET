@@ -50,6 +50,10 @@ EXPECTED_SIZE = 98336
 DEFAULT_BASELINE = 200
 # 舊 200% 範本把 1080P 槽按 1920/3840=1/2 縮過猛；修正為與 2K 槽同級 scale（×4/3）
 SLOT3_TEMPLATE_SCALE_FIX = (2.0 / 3.0) / 0.5  # == 4/3
+# 1080 穩定式：相對線性結果微調，讓設定3 與設定2（同座標）有差，但不可大於設定2
+# 以修正後 200% 範本 Hotbar≈2/3 為基準；150% 時設定2≈0.889，設定3 目標 0.69
+SLOT3_STABLE_HOTBAR_TARGET = 0.69
+SLOT3_STABLE_REF_TEMPLATE_SC = 2.0 / 3.0
 # 槽外工作區：(偏移, 最大元件數)。0x2E50 與 0x31A0 不對齊，最多 50 格，禁止用 112。
 # 0x5BA0=設定3 結尾之後；含 0x5DE0 前方約 18 格漏網 UI（300% 右上巨大常見來源）
 EXTRA_LAYOUTS: tuple[tuple[int, int], ...] = (
@@ -72,7 +76,7 @@ PCT_TO_UIHIGH = {v: k for k, v in UIHIGH_TO_PCT.items()}
 
 # 相對正確 200% 範本：三槽同一等比例 factor = 200/目標％
 # 100%→×2  150%→×4/3  200%→×1  300%→×2/3
-# Hotbar@150 ≈ (1.333, 0.889, 0.889)
+# Hotbar@150 ≈ (1.333, 0.889, 0.69)  # 設定3 穩定式：小於設定2、略縮防 1080 黏連
 FACTOR_FROM_200: dict[int, dict[int, float]] = {
     1: {100: 2.0, 150: 200.0 / 150.0, 200: 1.0, 300: 200.0 / 300.0},
     2: {100: 2.0, 150: 200.0 / 150.0, 200: 1.0, 300: 200.0 / 300.0},
@@ -444,39 +448,39 @@ def apply_slot_factors_inplace(
     return changed, hotbar_hits, hotbar_offs
 
 
+def slot3_stable_extra_mult(factor: float) -> float:
+    """1080 穩定式額外倍率：讓參考 Hotbar 落到 SLOT3_STABLE_HOTBAR_TARGET。"""
+    linear = SLOT3_STABLE_REF_TEMPLATE_SC * factor
+    if linear < 1e-9:
+        return 1.0
+    return SLOT3_STABLE_HOTBAR_TARGET / linear
+
+
+def slot3_stable_scale(template_sc: float, factor: float) -> float:
+    return template_sc * factor * slot3_stable_extra_mult(factor)
+
+
 def stabilize_slot3_for_game_wh_copy(
     data: bytearray, template: bytes, factor: float
 ) -> int:
     """
-    對抗遊戲行為：1080 登入後把设定2 的 w/h 寫进设定3，scale 卻留著。
-    預先把设定3 改成「与设定2 相同 w/h + scale×(范本s3/s2 寬比)」——
-    例如范本 312/624=0.5 → 150% 时 scale 0.889×0.5=0.444、wh=624，
-    畫面與 0.889×312 等價，且遊戲再抄宽高也抄不出差別。
+    1080 穩定式（修正糾纏版）：
+    - scale = 範本 × factor × 微調（150% Hotbar ≈ 0.69，小於設定2≈0.889、可分辨）
+    - 寬高 = 範本设定3（如 312×36），绝不抄设定2
+      （抄 2K wh 會讓 2/3 槽 81 元件完全相同 → 切換無效）
     绝不修改设定2。
     """
-    off2 = LAYOUT_OFFSETS[2]
     off3 = LAYOUT_OFFSETS[3]
     n = 0
     for i in range(LAYOUT_COUNT):
-        o2 = off2 + i * ELEMENT_SIZE
         o3 = off3 + i * ELEMENT_SIZE
         uid = struct.unpack_from("<I", template, o3)[0]
         if uid == 0:
             continue
-        t2w, t2h = struct.unpack_from("<HH", template, o2 + 20)
-        t3w, t3h = struct.unpack_from("<HH", template, o3 + 20)
         t3sc = struct.unpack_from("<f", template, o3 + 12)[0]
-        if t2w <= 0 or t2h <= 0:
-            continue
-        # 范本里本来就与设定2 同尺寸：维持普通倍率即可
-        if (t3w, t3h) == (t2w, t2h):
-            struct.pack_into("<f", data, o3 + 12, t3sc * factor)
-            n += 1
-            continue
-        w2, h2 = struct.unpack_from("<HH", data, o2 + 20)
-        ratio = float(t3w) / float(t2w)
-        struct.pack_into("<f", data, o3 + 12, t3sc * factor * ratio)
-        struct.pack_into("<HH", data, o3 + 20, w2, h2)
+        t3w, t3h = struct.unpack_from("<HH", template, o3 + 20)
+        struct.pack_into("<f", data, o3 + 12, slot3_stable_scale(t3sc, factor))
+        struct.pack_into("<HH", data, o3 + 20, t3w, t3h)
         n += 1
     return n
 
@@ -575,12 +579,14 @@ def push_slot_to_non_preset_copies(
     return changed, hotbar_hits, hotbar_offs
 
 
-def _covered_offsets(slots: list[int]) -> set[int]:
-    covered: set[int] = set()
-    for slot in slots:
-        off = LAYOUT_OFFSETS[slot]
-        for i in range(LAYOUT_COUNT):
-            covered.add(off + i * ELEMENT_SIZE)
+def _covered_offsets(slots: list[int] | None = None) -> set[int]:
+    """
+    白名單掃描的跳過區。
+    必須永遠含設定 1/2/3 整塊預設區：三槽 UID 相同，是平行配置不是副本。
+    slots 參數保留相容，不再用來決定是否保護未勾選槽。
+    """
+    del slots  # 明示：不依勾選縮小保護範圍
+    covered = _preset_element_offsets(frozenset(LAYOUT_OFFSETS))
     for extra, count in EXTRA_LAYOUTS:
         for i in range(count):
             covered.add(extra + i * ELEMENT_SIZE)
@@ -611,8 +617,9 @@ def scale_uid_whitelist_copies_inplace(
     slots: list[int],
 ) -> tuple[int, int, list[int]]:
     """
-    改所有「预设槽出現過的 UID」副本（align0 + align16）。
-    漏改這些副本時，遊戲會讀舊 scale 進記憶體再寫回 0x2E50。
+    改所有「预设槽出現過的 UID」的槽外副本（align0 + align16）。
+    永不寫入設定 1/2/3 預設區（同 UID ≠ 可覆寫副本）。
+    漏改槽外副本時，遊戲會讀舊 scale 進記憶體再寫回 0x2E50。
     """
     uid_refs: dict[int, list[tuple[int, float]]] = {}
     for slot in slots:
@@ -625,7 +632,7 @@ def scale_uid_whitelist_copies_inplace(
             sc = struct.unpack_from("<f", template, o + 12)[0]
             uid_refs.setdefault(uid, []).append((slot, sc))
 
-    covered = _covered_offsets(slots)
+    covered = _covered_offsets()
     changed = 0
     hotbar_hits = 0
     hotbar_offs: list[int] = []
@@ -722,6 +729,30 @@ def reapply_working_area_from_template(
     n, hb, offs = apply_slot_factors_inplace(
         live, template, factors, slots, work_slot=work_slot
     )
+    slot3_stable = (
+        3 in slots
+        and 3 in factors
+        and abs(factors[3] - 1.0) > 1e-9
+    )
+    if slot3_stable:
+        n += stabilize_slot3_for_game_wh_copy(live, template, factors[3])
+        if work_slot == 3:
+            n += sync_work_area_from_slot(
+                live,
+                template,
+                slot=3,
+                work_off=0x2E50,
+                work_count=50,
+                copy_geometry=True,
+            )
+            n_push, hb_push, _offs = push_slot_to_non_preset_copies(
+                live,
+                template,
+                slot=3,
+                skip_slots=frozenset({1, 2}),
+            )
+            n += n_push
+            hb += hb_push
     clear_readonly(addon_path)
     atomic_write_bytes(addon_path, bytes(live))
     if lock_file:
@@ -734,7 +765,7 @@ def reapply_working_area_from_template(
     state["expected_work_2e50"] = sc
     if wh3:
         state["expected_slot3_wh"] = list(wh3)
-    state["slot3_stable_mode"] = False
+    state["slot3_stable_mode"] = bool(slot3_stable and work_slot == 3)
     # state 裡可能已有 addon，不可再傳進 save_state 造成重複參數
     save_state(
         addon_path,
@@ -745,6 +776,7 @@ def reapply_working_area_from_template(
     return (
         f"已從範本完整重寫：改 {n} 處，Hotbar1 命中 {hb}，"
         f"work_slot={work_slot}，0x2E50={sc:.4f}/{wwhs}，设定3 Hotbar wh={wh3s}"
+        + ("，含1080穩定式" if slot3_stable else "")
     )
 
 
@@ -792,32 +824,22 @@ def verify_scaled_from_template(
 def verify_slot3_stabilized(
     live: bytes, template: bytes, factor: float
 ) -> list[str]:
-    """验证设定3：与设定2同宽高，scale=范本×factor×(s3/s2宽比)。"""
+    """验证设定3：scale=範本×factor×額外放大；宽高保持範本设定3（不与设定2纠缠）。"""
     errors: list[str] = []
-    off2 = LAYOUT_OFFSETS[2]
     off3 = LAYOUT_OFFSETS[3]
     bad_sc = bad_wh = 0
     first = None
     for i in range(LAYOUT_COUNT):
-        o2 = off2 + i * ELEMENT_SIZE
         o3 = off3 + i * ELEMENT_SIZE
         uid = struct.unpack_from("<I", template, o3)[0]
         if uid == 0:
             continue
-        t2w, t2h = struct.unpack_from("<HH", template, o2 + 20)
-        t3w, t3h = struct.unpack_from("<HH", template, o3 + 20)
         t3sc = struct.unpack_from("<f", template, o3 + 12)[0]
+        t3w, t3h = struct.unpack_from("<HH", template, o3 + 20)
         lsc = struct.unpack_from("<f", live, o3 + 12)[0]
         lw, lh = struct.unpack_from("<HH", live, o3 + 20)
-        w2, h2 = struct.unpack_from("<HH", live, o2 + 20)
-        if t2w <= 0:
-            continue
-        if (t3w, t3h) == (t2w, t2h):
-            expect_sc = t3sc * factor
-            expect_wh = (t3w, t3h)
-        else:
-            expect_sc = t3sc * factor * (float(t3w) / float(t2w))
-            expect_wh = (w2, h2)
+        expect_sc = slot3_stable_scale(t3sc, factor)
+        expect_wh = (t3w, t3h)
         if abs(lsc - expect_sc) > 1e-4:
             bad_sc += 1
             if first is None:
@@ -1152,6 +1174,7 @@ def apply_conversion(
         lines.append(slot3_fix_note)
         lines.append("")
 
+    slot3_stable = False
     if template_pct == target_pct:
         out = bytes(data)
         atomic_write_bytes(addon_path, out)
@@ -1161,6 +1184,12 @@ def apply_conversion(
     else:
         if work_slot not in LAYOUT_OFFSETS:
             work_slot = 2
+        # 1080 穩定式：對抗遊戲把 2K 寬高抄進設定3
+        slot3_stable = 3 in slots and abs(factors[3] - 1.0) > 1e-9
+        # 只勾 1080（未勾 2K）時工作區必須對齊設定3，否則畫面仍吃 2K 工作區
+        if slot3_stable and 2 not in slots:
+            work_slot = 3
+
         n_all, hb_hits, hb_offs = apply_slot_factors_inplace(
             data, template_bytes, factors, slots, work_slot=work_slot
         )
@@ -1172,6 +1201,44 @@ def apply_conversion(
             lines.append(
                 f"介面設定 {slot}（{SLOT_LABELS[slot]}）×{factors[slot]:.4f}"
             )
+
+        if slot3_stable:
+            n_st = stabilize_slot3_for_game_wh_copy(
+                data, template_bytes, factors[3]
+            )
+            lines.append(
+                f"已套用設定3 1080 穩定式：scale≈{SLOT3_STABLE_HOTBAR_TARGET} "
+                f"（範本×factor×{slot3_stable_extra_mult(factors[3]):.4f}）"
+                f"+ 保留範本1080寬高"
+                f"（預設槽改 {n_st} 處；不抄設定2，避免糾纏）"
+            )
+            if work_slot == 3:
+                n_sync = sync_work_area_from_slot(
+                    data,
+                    template_bytes,
+                    slot=3,
+                    work_off=0x2E50,
+                    work_count=50,
+                    copy_geometry=True,
+                )
+                # 預設 1/2/3 一律不推；只推槽外副本，避免 1080↔2K 糾纏
+                n_push, hb_push, offs_push = push_slot_to_non_preset_copies(
+                    data,
+                    template_bytes,
+                    slot=3,
+                    skip_slots=frozenset({1, 2}),
+                )
+                hb_hits += hb_push
+                hb_offs.extend(offs_push)
+                lines.append(
+                    f"工作區／槽外副本已推設定3："
+                    f"sync {n_sync}、push {n_push}（Hotbar1 +{hb_push}）"
+                )
+            else:
+                lines.append(
+                    "工作區仍對齊設定2：只穩定設定3 預設槽，不把 1080 幾何推到工作區。"
+                )
+
         lines.append(
             f"全檔合計: {n_all} 處 scale（Hotbar1 命中 {hb_hits} 處）"
         )
@@ -1189,7 +1256,7 @@ def apply_conversion(
                     sample_line = (
                         f"  設定{slot} Hotbar1 "
                         f"{tel['scale']:.4f}→{el['scale']:.4f}, "
-                        f"w/h 保持 {el['w']}×{el['h']}"
+                        f"w/h {tel['w']}×{tel['h']}→{el['w']}×{el['h']}"
                     )
                     break
             if sample_line:
@@ -1200,23 +1267,62 @@ def apply_conversion(
         if unchecked:
             lines.append(
                 f"未勾選槽位 {', '.join(map(str, unchecked))}：保持範本原值"
+                "（白名單亦不覆寫其預設區）"
             )
         out = bytes(data)
         atomic_write_bytes(addon_path, out)
         verify_slots = list(slots)
         factors_for_verify = {s: factors[s] for s in verify_slots}
 
-    # 硬性驗證：讀回磁碟，確認每個選取槽位都真的改到
+    # 硬性驗證：讀回磁碟；設定3 穩定式改用專用檢查
     live = addon_path.read_bytes()
+    verify_slots_scale = [
+        s for s in verify_slots if not (s == 3 and slot3_stable)
+    ]
     verrs = verify_scaled_from_template(
-        live, template_bytes, factors_for_verify, verify_slots
+        live, template_bytes, factors_for_verify, verify_slots_scale
     )
+    if slot3_stable and 3 in verify_slots:
+        verrs.extend(
+            verify_slot3_stabilized(live, template_bytes, factors[3])
+        )
+    # 未勾選的預設槽必須仍等於範本（防白名單誤傷）
+    for s in LAYOUT_OFFSETS:
+        if s in verify_slots:
+            continue
+        off = LAYOUT_OFFSETS[s]
+        for i in range(LAYOUT_COUNT):
+            o = off + i * ELEMENT_SIZE
+            if struct.unpack_from("<I", template_bytes, o)[0] == 0:
+                continue
+            if live[o : o + ELEMENT_SIZE] != template_bytes[o : o + ELEMENT_SIZE]:
+                verrs.append(
+                    f"未勾選介面設定 {s} 被改寫（預設區應保持範本）"
+                )
+                break
     if verrs:
         atomic_write_bytes(addon_path, out)
         live = addon_path.read_bytes()
         verrs = verify_scaled_from_template(
-            live, template_bytes, factors_for_verify, verify_slots
+            live, template_bytes, factors_for_verify, verify_slots_scale
         )
+        if slot3_stable and 3 in verify_slots:
+            verrs.extend(
+                verify_slot3_stabilized(live, template_bytes, factors[3])
+            )
+        for s in LAYOUT_OFFSETS:
+            if s in verify_slots:
+                continue
+            off = LAYOUT_OFFSETS[s]
+            for i in range(LAYOUT_COUNT):
+                o = off + i * ELEMENT_SIZE
+                if struct.unpack_from("<I", template_bytes, o)[0] == 0:
+                    continue
+                if live[o : o + ELEMENT_SIZE] != template_bytes[o : o + ELEMENT_SIZE]:
+                    verrs.append(
+                        f"未勾選介面設定 {s} 被改寫（預設區應保持範本）"
+                    )
+                    break
     if verrs:
         raise RuntimeError(
             "轉換後驗證失敗（檔案內容與預期不符）：\n"
@@ -1227,7 +1333,7 @@ def apply_conversion(
     hb = hotbar_scales(live)
     lines.append("寫入後驗證通過：")
     for s in sorted(LAYOUT_OFFSETS):
-        mark = "✓" if s in verify_slots else "（未改）"
+        mark = "✓" if s in verify_slots else "（未改／範本原值）"
         lines.append(
             f"  設定{s}（{SLOT_LABELS[s]}） Hotbar1 scale={hb[s]:.6f} {mark}"
         )
@@ -1236,16 +1342,21 @@ def apply_conversion(
     lines.append(f"  工作區 0x2E50 Hotbar1 scale={work_sc:.6f}")
     wh3 = slot_hotbar_wh(live, 3)
     wh3_tpl = slot_hotbar_wh(template_bytes, 3)
+    wh2 = slot_hotbar_wh(live, 2)
     if wh3 and wh3_tpl:
+        extra = ""
+        if slot3_stable and wh2 and wh3 != wh2:
+            extra = f"，與設定2 {wh2[0]}×{wh2[1]} 區隔（防糾纏）"
         lines.append(
-            f"  设定3 Hotbar1 wh={wh3[0]}×{wh3[1]}（範本 {wh3_tpl[0]}×{wh3_tpl[1]}）"
+            f"  设定3 Hotbar1 wh={wh3[0]}×{wh3[1]}"
+            f"（範本 {wh3_tpl[0]}×{wh3_tpl[1]}{extra}）"
         )
     if work_slot != 3:
         lines.append(
-            "注意：工作區對齊设定2（2K 預設）。測 1080 再改選设定3。"
+            "注意：工作區對齊设定2（2K 預設）。測 1080 請只勾設定3或改選工作區設定3。"
         )
     lines.append(
-        "已含 align16 UID 白名單副本（漏改會導致遊戲讀舊值回寫 0x2E50）。"
+        "白名單只改槽外副本；設定1/2/3 預設區互不覆寫（同 UID ≠ 副本）。"
     )
     save_state(
         addon_path,
@@ -1256,7 +1367,7 @@ def apply_conversion(
         expected_hotbar={str(k): v for k, v in hb.items()},
         expected_work_2e50=work_sc,
         expected_slot3_wh=list(wh3) if wh3 else None,
-        slot3_stable_mode=False,
+        slot3_stable_mode=slot3_stable and work_slot == 3,
         work_slot=work_slot,
     )
 
@@ -1576,18 +1687,30 @@ class App(tk.Tk):
             return
 
         work_slot = self.work_slot_var.get()
+        # 與 apply_conversion 一致：只勾 1080 時強制工作區對齊設定3
+        if 3 in slots and 2 not in slots and src != tgt:
+            work_slot = 3
 
         fac_txt = ", ".join(
             f"{SLOT_LABELS[s]}×{scale_factor(src, tgt, s):.4f}" for s in slots
         )
+        slot3_note = ""
+        if 3 in slots and src != tgt:
+            slot3_note = (
+                f"\n設定3 將套用 1080 穩定式（Hotbar scale≈{SLOT3_STABLE_HOTBAR_TARGET}"
+                " + 保留範本1080寬高，不抄設定2）。"
+            )
+            if 2 not in slots:
+                slot3_note += "\n僅勾 1080：工作區自動對齊設定3；4K/2K 預設區不改。"
         if not messagebox.askyesno(
             "確認轉換",
             f"即將修改：\n{path}\n\n"
-            f"從範本 {src}% → {tgt}%（{fac_txt}，寬高不變）\n"
+            f"從範本 {src}% → {tgt}%（{fac_txt}）\n"
             f"{factor_matrix_text(src)}\n\n"
             f"介面設定: {', '.join(f'{s}({SLOT_LABELS[s]})' for s in slots)}\n"
             f"工作區對齊: 設定{work_slot}"
-            f"（{SLOT_LABELS[work_slot]}）\n"
+            f"（{SLOT_LABELS[work_slot]}）"
+            f"{slot3_note}\n"
             f"同步 FFXIV.cfg: {'是' if self.sync_cfg_var.get() else '否'}\n"
             f"寫入後唯讀鎖定: {'是' if self.lock_file_var.get() else '否'}\n\n"
             "會先建立備份。請確認遊戲已關閉。\n繼續？",
@@ -1663,30 +1786,69 @@ def self_test_conversion_from_any_template() -> None:
         }
         for target_pct in UI_SCALES:
             apply_conversion(
-                addon, target_pct, [1, 2, 3], sync_cfg=False, lock_file=False
+                addon,
+                target_pct,
+                [1, 2, 3],
+                sync_cfg=False,
+                lock_file=False,
+                work_slot=2,
             )
             data = addon.read_bytes()
+            slot3_stable = template_pct != target_pct
             for s, off in LAYOUT_OFFSETS.items():
                 fac = scale_factor(template_pct, target_pct, s)
                 sc = struct.unpack_from("<f", data, off + 12)[0]
                 wh = struct.unpack_from("<HH", data, off + 20)
-                assert abs(sc - base_sc[s] * fac) < 1e-5, (
-                    f"template={template_pct} target={target_pct} slot={s} "
-                    f"got {sc} expect {base_sc[s] * fac}"
-                )
-                assert wh == base_wh[s]
+                if s == 3 and slot3_stable:
+                    # 1080：放大 scale；寬高保持範本设定3
+                    expect_sc = slot3_stable_scale(base_sc[3], fac)
+                    expect_wh = base_wh[3]
+                    assert abs(sc - expect_sc) < 1e-4, (
+                        f"template={template_pct} target={target_pct} slot3 stable "
+                        f"got {sc} expect {expect_sc}"
+                    )
+                    assert wh == expect_wh, (
+                        f"template={template_pct} target={target_pct} slot3 wh "
+                        f"got {wh} expect {expect_wh}"
+                    )
+                else:
+                    assert abs(sc - base_sc[s] * fac) < 1e-5, (
+                        f"template={template_pct} target={target_pct} slot={s} "
+                        f"got {sc} expect {base_sc[s] * fac}"
+                    )
+                    assert wh == base_wh[s]
             # 4K 槽：線性視覺不變量
             sc1 = struct.unpack_from("<f", data, LAYOUT_OFFSETS[1] + 12)[0]
             assert abs(
                 sc1 * target_pct - base_sc[1] * template_pct
             ) < 1e-3
 
+    # 只轉 1080：2K/4K 預設區必須原封不動（白名單不得糾纏）
+    td = Path(tempfile.mkdtemp())
+    chr_dir = td / "FFXIV_CHRTEST"
+    chr_dir.mkdir()
+    addon = chr_dir / "ADDON.DAT"
+    addon.write_bytes(raw)
+    capture_template(addon, 200)
+    ensure_template_slot3_fixed(addon)
+    tmpl = template_addon_path(addon).read_bytes()
+    apply_conversion(
+        addon, 150, [3], sync_cfg=False, lock_file=False, work_slot=2
+    )
+    live = addon.read_bytes()
+    for s in (1, 2):
+        off = LAYOUT_OFFSETS[s]
+        assert live[off : off + LAYOUT_COUNT * ELEMENT_SIZE] == (
+            tmpl[off : off + LAYOUT_COUNT * ELEMENT_SIZE]
+        ), f"only-slot3 must not touch preset slot {s}"
+    assert not verify_slot3_stabilized(live, tmpl, scale_factor(200, 150, 3))
+
 
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "--self-test":
         self_test_factor_matrix()
         self_test_conversion_from_any_template()
-        print("SELF_TEST_OK: 任意範本％ × 四種目標 全部通過")
+        print("SELF_TEST_OK: 任意範本％ × 四種目標 + 只轉1080不傷2K 通過")
         return
     if sys.platform == "win32":
         try:
