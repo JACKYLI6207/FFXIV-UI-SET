@@ -50,10 +50,19 @@ EXPECTED_SIZE = 98336
 DEFAULT_BASELINE = 200
 # 舊 200% 範本把 1080P 槽按 1920/3840=1/2 縮過猛；修正為與 2K 槽同級 scale（×4/3）
 SLOT3_TEMPLATE_SCALE_FIX = (2.0 / 3.0) / 0.5  # == 4/3
-# 1080 穩定式：相對線性結果微調，讓設定3 與設定2（同座標）有差，但不可大於設定2
-# 以修正後 200% 範本 Hotbar≈2/3 為基準；150% 時設定2≈0.889，設定3 目標 0.65
-SLOT3_STABLE_HOTBAR_TARGET = 0.65
+# 1080 穩定式（依 150% 實證推廣到 100/300）：
+# - 寬高永遠保留範本设定3（312…），绝不抄设定2
+# - scale = 線性(範本×factor) × SLOT3_STABLE_VS_LINEAR
+# 150% 實證：设定2≈0.889、设定3≈0.65 → vs_linear = 0.65/0.889 = 0.73125
+# 同比例推廣：100% 设定3≈0.975、300% 设定3≈0.325（皆小於同％设定2）
 SLOT3_STABLE_REF_TEMPLATE_SC = 2.0 / 3.0
+SLOT3_STABLE_REF_FACTOR_150 = 200.0 / 150.0
+SLOT3_STABLE_HOTBAR_TARGET_150 = 0.65
+SLOT3_STABLE_VS_LINEAR = SLOT3_STABLE_HOTBAR_TARGET_150 / (
+    SLOT3_STABLE_REF_TEMPLATE_SC * SLOT3_STABLE_REF_FACTOR_150
+)  # == 0.73125
+# 兼容舊訊息／測試別名：指 150% 目標 Hotbar
+SLOT3_STABLE_HOTBAR_TARGET = SLOT3_STABLE_HOTBAR_TARGET_150
 # 槽外工作區：(偏移, 最大元件數)。0x2E50 與 0x31A0 不對齊，最多 50 格，禁止用 112。
 # 0x5BA0=設定3 結尾之後；含 0x5DE0 前方約 18 格漏網 UI（300% 右上巨大常見來源）
 EXTRA_LAYOUTS: tuple[tuple[int, int], ...] = (
@@ -76,7 +85,7 @@ PCT_TO_UIHIGH = {v: k for k, v in UIHIGH_TO_PCT.items()}
 
 # 相對正確 200% 範本：三槽同一等比例 factor = 200/目標％
 # 100%→×2  150%→×4/3  200%→×1  300%→×2/3
-# Hotbar@150 ≈ (1.333, 0.889, 0.65)  # 設定3 穩定式：小於設定2、略縮防 1080 黏連
+# Hotbar@150 ≈ (1.333, 0.889, 0.65)；@100 ≈ (2.0, 1.333, 0.975)；@300 ≈ (0.667, 0.444, 0.325)
 FACTOR_FROM_200: dict[int, dict[int, float]] = {
     1: {100: 2.0, 150: 200.0 / 150.0, 200: 1.0, 300: 200.0 / 300.0},
     2: {100: 2.0, 150: 200.0 / 150.0, 200: 1.0, 300: 200.0 / 300.0},
@@ -97,14 +106,18 @@ def scale_factor(template_pct: int, target_pct: int, slot: int = 1) -> float:
 
 def factor_matrix_text(template_pct: int) -> str:
     """顯示此範本對四種目標、三個槽位的倍率表。"""
-    lines = [f"範本 {template_pct}% → 各槽位 scale 倍率（寬高不變）："]
+    lines = [f"範本 {template_pct}% → 各槽位 scale 倍率（宽高：设定1/2 不變；设定3 穩定式保留範本1080）："]
     for tgt in UI_SCALES:
         mark = "  ← 還原範本" if tgt == template_pct else ""
         parts = [
             f"{SLOT_LABELS[s]}×{scale_factor(template_pct, tgt, s):.4f}"
             for s in LAYOUT_OFFSETS
         ]
-        lines.append(f"  → {tgt}%  {', '.join(parts)}{mark}")
+        line = f"  → {tgt}%  {', '.join(parts)}{mark}"
+        if tgt != template_pct:
+            fac3 = scale_factor(template_pct, tgt, 3)
+            line += f" ｜设定3 Hotbar≈{slot3_stable_hotbar_target(fac3):.3f}"
+        lines.append(line)
     return "\n".join(lines)
 
 
@@ -449,23 +462,27 @@ def apply_slot_factors_inplace(
 
 
 def slot3_stable_extra_mult(factor: float) -> float:
-    """1080 穩定式額外倍率：讓參考 Hotbar 落到 SLOT3_STABLE_HOTBAR_TARGET。"""
-    linear = SLOT3_STABLE_REF_TEMPLATE_SC * factor
-    if linear < 1e-9:
-        return 1.0
-    return SLOT3_STABLE_HOTBAR_TARGET / linear
+    """相對線性結果的固定收縮（由 150% 0.65／0.889 校準，適用 100/150/300）。"""
+    _ = factor  # 保留參數：呼叫端傳 factor，倍率本身與目標％成比例已含在 factor 裡
+    return SLOT3_STABLE_VS_LINEAR
+
+
+def slot3_stable_hotbar_target(factor: float) -> float:
+    """參考 Hotbar（範本≈2/3）在此 factor 下的稳定式目標 scale。"""
+    return SLOT3_STABLE_REF_TEMPLATE_SC * factor * SLOT3_STABLE_VS_LINEAR
 
 
 def slot3_stable_scale(template_sc: float, factor: float) -> float:
-    return template_sc * factor * slot3_stable_extra_mult(factor)
+    return template_sc * factor * SLOT3_STABLE_VS_LINEAR
 
 
 def stabilize_slot3_for_game_wh_copy(
     data: bytearray, template: bytes, factor: float
 ) -> int:
     """
-    1080 穩定式（修正糾纏版）：
-    - scale = 範本 × factor × 微調（150% Hotbar ≈ 0.65，小於設定2≈0.889、可分辨）
+    1080 穩定式（修正糾纏版；100/150/300 共用）：
+    - scale = 範本 × factor × SLOT3_STABLE_VS_LINEAR
+      （150%≈0.65、100%≈0.975、300%≈0.325；皆小於同％设定2）
     - 寬高 = 範本设定3（如 312×36），绝不抄设定2
       （抄 2K wh 會讓 2/3 槽 81 元件完全相同 → 切換無效）
     绝不修改设定2。
@@ -1207,8 +1224,10 @@ def apply_conversion(
                 data, template_bytes, factors[3]
             )
             lines.append(
-                f"已套用設定3 1080 穩定式：scale≈{SLOT3_STABLE_HOTBAR_TARGET} "
-                f"（範本×factor×{slot3_stable_extra_mult(factors[3]):.4f}）"
+                f"已套用設定3 1080 穩定式：Hotbar≈"
+                f"{slot3_stable_hotbar_target(factors[3]):.4f} "
+                f"（線性×{SLOT3_STABLE_VS_LINEAR:.4f}；"
+                f"100/150/300 同源自 150% 校準）"
                 f"+ 保留範本1080寬高"
                 f"（預設槽改 {n_st} 處；不抄設定2，避免糾纏）"
             )
@@ -1617,7 +1636,16 @@ class App(tk.Tk):
             + ", ".join(parts)
             + ("（＝還原範本）" if src == tgt else "")
         )
-        self.factor_label.configure(text=chosen + "\n" + factor_matrix_text(src))
+        extra = ""
+        if src != tgt:
+            fac3 = scale_factor(src, tgt, 3)
+            extra = (
+                f"\n设定3 1080穩定式 Hotbar≈{slot3_stable_hotbar_target(fac3):.4f}"
+                f"（相对线性×{SLOT3_STABLE_VS_LINEAR:.4f}，宽高留範本1080）"
+            )
+        self.factor_label.configure(
+            text=chosen + extra + "\n" + factor_matrix_text(src)
+        )
 
     def _ensure_game_closed(self) -> bool:
         running = game_seems_running()
@@ -1696,9 +1724,11 @@ class App(tk.Tk):
         )
         slot3_note = ""
         if 3 in slots and src != tgt:
+            s3_tgt = slot3_stable_hotbar_target(scale_factor(src, tgt, 3))
             slot3_note = (
-                f"\n設定3 將套用 1080 穩定式（Hotbar scale≈{SLOT3_STABLE_HOTBAR_TARGET}"
-                " + 保留範本1080寬高，不抄設定2）。"
+                f"\n設定3 將套用 1080 穩定式（Hotbar≈{s3_tgt:.3f}，"
+                f"相對设定2×{SLOT3_STABLE_VS_LINEAR:.3f}；"
+                "保留範本1080寬高，不抄設定2）。"
             )
             if 2 not in slots:
                 slot3_note += "\n僅勾 1080：工作區自動對齊設定3；4K/2K 預設區不改。"
@@ -1747,6 +1777,20 @@ def self_test_factor_matrix() -> None:
     assert abs(scale_factor(200, 150, 2) - 200 / 150) < 1e-12
     assert abs(scale_factor(200, 150, 3) - 200 / 150) < 1e-12
     assert abs(scale_factor(200, 300, 3) - 200 / 300) < 1e-12
+    # 150% 校準點 + 推廣到 100/300
+    assert abs(slot3_stable_hotbar_target(200 / 150) - 0.65) < 1e-9
+    assert abs(
+        slot3_stable_hotbar_target(2.0)
+        - SLOT3_STABLE_REF_TEMPLATE_SC * 2.0 * SLOT3_STABLE_VS_LINEAR
+    ) < 1e-9
+    assert abs(
+        slot3_stable_hotbar_target(200 / 300)
+        - SLOT3_STABLE_REF_TEMPLATE_SC * (200 / 300) * SLOT3_STABLE_VS_LINEAR
+    ) < 1e-9
+    # 设定3 永遠小於同 factor 的线性设定2（参考 Hotbar）
+    for fac in (2.0, 200 / 150, 200 / 300):
+        linear = SLOT3_STABLE_REF_TEMPLATE_SC * fac
+        assert slot3_stable_hotbar_target(fac) < linear - 1e-6
 
 
 def self_test_conversion_from_any_template() -> None:
@@ -1800,7 +1844,7 @@ def self_test_conversion_from_any_template() -> None:
                 sc = struct.unpack_from("<f", data, off + 12)[0]
                 wh = struct.unpack_from("<HH", data, off + 20)
                 if s == 3 and slot3_stable:
-                    # 1080：放大 scale；寬高保持範本设定3
+                    # 1080：相对线性收缩；寬高保持範本设定3
                     expect_sc = slot3_stable_scale(base_sc[3], fac)
                     expect_wh = base_wh[3]
                     assert abs(sc - expect_sc) < 1e-4, (
