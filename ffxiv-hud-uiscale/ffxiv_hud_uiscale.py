@@ -153,6 +153,18 @@ def template_addon_path(addon: Path) -> Path:
     return template_dir_for(addon) / "ADDON.DAT"
 
 
+def uiscale_lock_path(addon: Path) -> Path:
+    """遊戲切设定1/2 會把 4K 槽抄成 2K；保護行程用此檔反覆蓋回正確轉換結果。"""
+    return addon.with_name(addon.name + ".uiscale_lock")
+
+
+def write_uiscale_lock(addon: Path, data: bytes) -> Path:
+    lock = uiscale_lock_path(addon)
+    clear_readonly(lock)
+    lock.write_bytes(data)
+    return lock
+
+
 def template_meta_path(addon: Path) -> Path:
     return template_dir_for(addon) / "template.json"
 
@@ -1443,6 +1455,14 @@ def apply_conversion(
             write_uihigh_pct(cfg, target_pct)
             lines.append(f"已同步 FFXIV.cfg UiHighScale → {target_pct}%")
 
+    # 永遠寫 lock：進遊戲後切设定1↔2 時，遊戲常把设定1(4K)抄成设定2(2K)
+    lock_path = write_uiscale_lock(addon_path, live)
+    lines.append(f"已寫入保護鎖檔: {lock_path}")
+    lines.append(
+        "警告：進遊戲後若來回切「介面设定1/2」，遊戲會把部分 4K HUD 蓋成 2K 數值；"
+        "請開著「啟動保護_防遊戲蓋檔.bat」再測，或暫時不要切 1↔2。"
+    )
+
     if lock_file:
         set_readonly(addon_path)
         lines.append("已將 ADDON.DAT 設為唯讀（防止遊戲把設定2蓋回舊值）。")
@@ -1487,8 +1507,11 @@ class App(tk.Tk):
 
         ttk.Label(
             frm,
-            text="擷取任一正確％當範本（100/150/200/300 皆可），之後四種目標都從範本用同一公式重算。\n"
-            "倍率 = 範本％÷目標％（全槽等比例；200→150 即 ×4/3）。轉換前請關閉遊戲。",
+            text=(
+                "建議擷取正確 200% 為範本再轉 100／150／300%。轉換前請關閉遊戲。\n"
+                "注意：進遊戲後切「介面设定1↔2」時，遊戲會把部分 4K HUD 蓋成 2K；"
+                "測切换請同時開「啟動保護_防遊戲蓋檔.bat」。"
+            ),
             justify=tk.LEFT,
         ).pack(anchor=tk.W)
 
