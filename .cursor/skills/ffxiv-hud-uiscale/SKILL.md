@@ -12,7 +12,7 @@ description: >-
 # FFXIV HUD UIScale（最終校準版）
 
 程式：`ffxiv-hud-uiscale/ffxiv_hud_uiscale.py`  
-EXE：`ffxiv-hud-uiscale/dist_out/FFXIV_HUD_UIScale.exe`（根目錄同步）  
+EXE：專案根目錄 **唯一** `FFXIV_HUD_UIScale.exe`（`ffxiv-hud-uiscale/build_exe.bat` 輸出至此）  
 角色存檔：`Documents\My Games\FINAL FANTASY XIV - TC\FFXIV_CHR*\ADDON.DAT`  
 範本：同目錄 `HUD_UIScale_template\ADDON.DAT`（以正確 **200%** 擷取）
 
@@ -133,7 +133,7 @@ wh    = 永遠範本设定3（如 Hotbar 312×36），绝不抄设定2 的 624×
 
 ### 9. 改完不重编 EXE／游戏开着测
 
-- 改 `SLOT3_*`／`scale_factor` 后必须 `--clean` 重编并覆盖 `dist_out` + 根目录 EXE  
+- 改 `SLOT3_*`／`scale_factor` 后必须用 `build_exe.bat` 重编，只覆盖根目录唯一 EXE  
 - 写 ADDON 前关游戏；否则记忆体仍是旧值
 
 ---
@@ -148,7 +148,7 @@ HUD UIScale change:
 - [ ] 4. 白名单 skip 全部预设槽
 - [ ] 5. 300%：设定2/3 factor 对齐 200% 绝对；extra=1
 - [ ] 6. python ffxiv_hud_uiscale.py --self-test
-- [ ] 7. 重编 EXE → dist_out + 根目录
+- [ ] 7. 重编 EXE → 仅根目录 `FFXIV_HUD_UIScale.exe`（`build_exe.bat`）
 - [ ] 8. 测法：还原 200% 範本 → 转目标％ → 关游戏重开
 ```
 
@@ -159,6 +159,7 @@ HUD UIScale change:
 | 路径 | 用途 |
 |------|------|
 | `ffxiv-hud-uiscale/ffxiv_hud_uiscale.py` | 转换逻辑／GUI |
+| `FFXIV_HUD_UIScale.exe` | 唯一交付 EXE（根目录） |
 | `ffxiv-hud-uiscale/live_watch_addon.py` | ADDON 覆写监视（分类 IGNORE／TOOL／OVERWRITE） |
 | `scripts/git_snapshot.ps1` | 修改前还原点 |
 | `.cursor/skills/ffxiv-test-crash-triage/` | 测工具时闪退（别跟 UIScale 倍率混谈） |

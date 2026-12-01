@@ -48,8 +48,9 @@ git checkout HEAD -- ffxiv-hud-uiscale\ffxiv_hud_uiscale.py
 ffxiv-hud-uiscale\ffxiv_hud_uiscale.py
 ```
 
+只保留**一個** EXE（專案根目錄 `FFXIV_HUD_UIScale.exe`）：
+
 ```bat
 cd ffxiv-hud-uiscale
-pyinstaller --noconfirm --clean --onefile --windowed --name FFXIV_HUD_UIScale ffxiv_hud_uiscale.py
-copy /Y dist\FFXIV_HUD_UIScale.exe ..\
+build_exe.bat
 ```

@@ -3,9 +3,12 @@ __pycache__/
 *.py[cod]
 ffxiv-hud-uiscale/build/
 ffxiv-hud-uiscale/dist/
+ffxiv-hud-uiscale/dist_out/
 
 # 執行期／本機 log（不入庫）
+*.log
 addon_watch_log.txt
+addon_live_watch.log
 
 # 編輯器
 .cursor/projects/
