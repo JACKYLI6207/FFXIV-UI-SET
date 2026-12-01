@@ -10,13 +10,23 @@ import subprocess
 import time
 from pathlib import Path
 
-ADDON = Path(
-    os.path.expandvars(
-        r"%USERPROFILE%\Documents\My Games\FINAL FANTASY XIV - TC"
-        r"\FFXIV_CHR004000028FAAA496\ADDON.DAT"
-    )
-)
-LOCK = ADDON.with_name("ADDON.DAT.uiscale_lock")
+
+def find_addon() -> Path | None:
+    """Prefer ADDON that has uiscale_lock; else first TC character save."""
+    docs = Path(os.path.expandvars(r"%USERPROFILE%\Documents\My Games"))
+    roots = [
+        docs / "FINAL FANTASY XIV - TC",
+        docs / "FINAL FANTASY XIV - A Realm Reborn",
+    ]
+    addons: list[Path] = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        addons.extend(sorted(root.glob("FFXIV_CHR*/ADDON.DAT")))
+    if not addons:
+        return None
+    locked = [p for p in addons if p.with_name("ADDON.DAT.uiscale_lock").is_file()]
+    return locked[0] if locked else addons[0]
 
 
 def unprotect(p: Path) -> None:
@@ -32,17 +42,26 @@ def protect(p: Path) -> None:
 
 
 def main() -> None:
-    if not LOCK.is_file():
+    addon = find_addon()
+    if addon is None:
         return
-    want = LOCK.read_bytes()
+    lock = addon.with_name("ADDON.DAT.uiscale_lock")
+    if not lock.is_file():
+        return
+    want = lock.read_bytes()
     while True:
         try:
-            if LOCK.is_file():
-                want = LOCK.read_bytes()
-            if not ADDON.is_file() or ADDON.read_bytes() != want:
-                unprotect(ADDON)
-                ADDON.write_bytes(want)
-                protect(ADDON)
+            # Re-resolve in case user switches characters / creates new lock
+            cur = find_addon()
+            if cur is not None:
+                addon = cur
+                lock = addon.with_name("ADDON.DAT.uiscale_lock")
+            if lock.is_file():
+                want = lock.read_bytes()
+            if not addon.is_file() or addon.read_bytes() != want:
+                unprotect(addon)
+                addon.write_bytes(want)
+                protect(addon)
         except Exception:
             pass
         time.sleep(0.5)

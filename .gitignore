@@ -10,5 +10,9 @@ ffxiv-hud-uiscale/dist_out/
 addon_watch_log.txt
 addon_live_watch.log
 
+# 本機除錯／監控腳本（常含個人路徑，不入庫）
+ffxiv-hud-uiscale/_mon_addon.py
+ffxiv-hud-uiscale/_*.py
+
 # 編輯器
 .cursor/projects/

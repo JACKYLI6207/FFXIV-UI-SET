@@ -22,16 +22,33 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-CHR = Path(
-    os.path.expandvars(
-        r"%USERPROFILE%\Documents\My Games\FINAL FANTASY XIV - TC"
-        r"\FFXIV_CHR004000028FAAA496"
-    )
-)
+def _find_chr() -> Path:
+    docs = Path(os.path.expandvars(r"%USERPROFILE%\Documents\My Games"))
+    roots = [
+        docs / "FINAL FANTASY XIV - TC",
+        docs / "FINAL FANTASY XIV - A Realm Reborn",
+    ]
+    found: list[Path] = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        found.extend(sorted(p.parent for p in root.glob("FFXIV_CHR*/ADDON.DAT")))
+    if not found:
+        raise SystemExit("找不到 FFXIV_CHR*/ADDON.DAT")
+    # Prefer character that already has tool sidecar / lock
+    for p in found:
+        if (p / "ADDON.hud_uiscale.json").is_file() or (
+            p / "ADDON.DAT.uiscale_lock"
+        ).is_file():
+            return p
+    return found[0]
+
+
+CHR = _find_chr()
 ADDON = CHR / "ADDON.DAT"
 STATE = CHR / "ADDON.hud_uiscale.json"
 CFG = CHR.parent / "FFXIV.cfg"
-LOG = Path(r"E:\Project\FFXIV-UI-SET\addon_live_watch.log")
+LOG = Path(__file__).resolve().parents[1] / "addon_live_watch.log"
 INTERVAL = 0.4
 
 LAYOUT = {1: 0x31A0, 2: 0x3FA0, 3: 0x4DA0}
